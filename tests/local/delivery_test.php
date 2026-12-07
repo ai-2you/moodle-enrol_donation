@@ -137,6 +137,9 @@ final class delivery_test extends \advanced_testcase {
         // Force the MUST_EXIST lookup of the enrol instance inside deliver() to fail.
         $DB->delete_records('enrol', ['id' => $instance->id]);
 
+        // On PostgreSQL, PHPUnit wraps every test in a transaction, so compare with the state before the call.
+        $transactionbefore = $DB->is_transaction_started();
+
         try {
             delivery::deliver($intent, $user->id);
             $this->fail('Expected an exception because the enrol instance no longer exists.');
@@ -145,7 +148,7 @@ final class delivery_test extends \advanced_testcase {
             unset($e);
         }
 
-        $this->assertFalse($DB->is_transaction_started());
+        $this->assertSame($transactionbefore, $DB->is_transaction_started());
     }
 
     /**
