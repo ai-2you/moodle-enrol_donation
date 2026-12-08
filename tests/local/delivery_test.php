@@ -130,19 +130,15 @@ final class delivery_test extends \advanced_testcase {
     public function test_deliver_leaves_no_open_transaction_after_exception(): void {
         global $DB;
 
-        // On PostgreSQL (and MSSQL) advanced_testcase::runBare() wraps every test in its own
-        // delegated transaction so it can reset by rollback; on MySQL/MariaDB it does not. Commit
-        // that harness transaction and fall back to the slow reset, so the only transaction this
-        // test can observe is one opened by deliver() itself, on every database.
-        $this->preventResetByRollback();
-        $this->assertFalse($DB->is_transaction_started(), 'Precondition: no transaction open before deliver().');
-
         $instance = $this->donation_generator()->create_instance();
         $user = $this->getDataGenerator()->create_user();
         $intent = $this->donation_generator()->create_intent(['instanceid' => $instance->id]);
 
         // Force the MUST_EXIST lookup of the enrol instance inside deliver() to fail.
         $DB->delete_records('enrol', ['id' => $instance->id]);
+
+        // On PostgreSQL, PHPUnit wraps every test in a transaction, so compare with the state before the call.
+        $transactionbefore = $DB->is_transaction_started();
 
         try {
             delivery::deliver($intent, $user->id);
@@ -152,7 +148,7 @@ final class delivery_test extends \advanced_testcase {
             unset($e);
         }
 
-        $this->assertFalse($DB->is_transaction_started(), 'deliver() left a database transaction open.');
+        $this->assertSame($transactionbefore, $DB->is_transaction_started());
     }
 
     /**

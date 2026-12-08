@@ -45,6 +45,20 @@ final class intent_test extends \advanced_testcase {
         return $this->getDataGenerator()->get_plugin_generator('enrol_donation');
     }
 
+    /**
+     * Switches to a language, skipping the test when its pack is not installed.
+     *
+     * Without the pack Moodle silently falls back to English separators, so the test would assert the wrong locale.
+     *
+     * @param string $lang Language code, e.g. 'es'.
+     */
+    protected function use_installed_language(string $lang): void {
+        if (!get_string_manager()->translation_exists($lang, false)) {
+            $this->markTestSkipped("Language pack '{$lang}' is not installed.");
+        }
+        force_current_language($lang);
+    }
+
     // Tests for parse_amount(), locale-aware.
 
     /**
@@ -63,7 +77,7 @@ final class intent_test extends \advanced_testcase {
      * @covers ::parse_amount
      */
     public function test_parse_amount_rejects_thousands_separator_read_as_decimal_in_es(): void {
-        force_current_language('es');
+        $this->use_installed_language('es');
         // In es (decsep=','), "1.000" looks like 3 decimals after a dot -> ambiguous, reject.
         $this->assertNull(intent::parse_amount('1.000'));
     }
@@ -74,7 +88,7 @@ final class intent_test extends \advanced_testcase {
      * @covers ::parse_amount
      */
     public function test_parse_amount_rejects_thousands_separator_read_as_decimal_in_id(): void {
-        force_current_language('id');
+        $this->use_installed_language('id');
         $this->assertNull(intent::parse_amount('1.000'));
     }
 
@@ -107,7 +121,7 @@ final class intent_test extends \advanced_testcase {
      * @covers ::parse_amount
      */
     public function test_parse_amount_rejects_150000_with_dot_thousands_in_id(): void {
-        force_current_language('id');
+        $this->use_installed_language('id');
         $this->assertNull(intent::parse_amount('150.000'));
     }
 
@@ -117,7 +131,7 @@ final class intent_test extends \advanced_testcase {
      * @covers ::parse_amount
      */
     public function test_parse_amount_comma_decimal_in_es(): void {
-        force_current_language('es');
+        $this->use_installed_language('es');
         $this->assertEquals(1.5, intent::parse_amount('1,5'));
     }
 
