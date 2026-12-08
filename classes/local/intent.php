@@ -93,6 +93,18 @@ class intent {
     }
 
     /**
+     * Returns how many decimal places a currency uses in the payment subsystem.
+     *
+     * @param string $currency ISO 4217 code.
+     * @return int
+     */
+    public static function get_currency_decimals(string $currency): int {
+        $probe = \core_payment\helper::get_rounded_cost(1.111111, $currency);
+        $text = rtrim(number_format($probe, 6, '.', ''), '0');
+        return max(0, strlen($text) - 2);
+    }
+
+    /**
      * Returns the configured minimum donation for an instance.
      *
      * @param \stdClass $instance
@@ -135,6 +147,10 @@ class intent {
      */
     public static function validate_amount(float $amount, \stdClass $instance): ?string {
         $rounded = \core_payment\helper::get_rounded_cost($amount, $instance->currency);
+
+        if ($rounded <= 0) {
+            return 'amounttoosmall';
+        }
 
         if ($rounded < self::get_minimum($instance)) {
             return 'amounttoosmall';
@@ -209,6 +225,9 @@ class intent {
         foreach ($sessionintents as $intentid => $createdat) {
             if ($createdat > $cutoff) {
                 $recentids[] = $intentid;
+            } else {
+                // Expired entries never matter again: prune them so the session does not grow forever.
+                unset($sessionintents[$intentid]);
             }
         }
 

@@ -237,6 +237,52 @@ final class intent_test extends \advanced_testcase {
         $this->assertEquals(100.0, intent::get_minimum($instance));
     }
 
+    /**
+     * validate_amount() rejects an amount that rounds to zero, even when the minimum is zero.
+     *
+     * @covers ::validate_amount
+     */
+    public function test_validate_amount_rejects_amount_rounding_to_zero(): void {
+        $instance = $this->donation_generator()->create_instance([
+            'currency' => 'EUR',
+            'cost' => '0',
+            'customchar2' => '100.00',
+        ]);
+
+        $this->assertNotNull(intent::validate_amount(0.0, $instance));
+        $this->assertNotNull(intent::validate_amount(0.004, $instance));
+    }
+
+    /**
+     * get_currency_decimals() reports the decimals used by each currency.
+     *
+     * @covers ::get_currency_decimals
+     */
+    public function test_get_currency_decimals_per_currency(): void {
+        $this->assertSame(2, intent::get_currency_decimals('EUR'));
+        $this->assertSame(0, intent::get_currency_decimals('JPY'));
+    }
+
+    /**
+     * create_or_reuse() prunes session entries older than 24 hours.
+     *
+     * @covers ::create_or_reuse
+     */
+    public function test_create_or_reuse_prunes_expired_session_entries(): void {
+        global $SESSION;
+
+        $instance = $this->donation_generator()->create_instance([
+            'currency' => 'EUR',
+            'cost' => '5.00',
+            'customchar2' => '100.00',
+        ]);
+        $SESSION->enrol_donation_intents[$instance->id] = [987654 => time() - DAYSECS - 10];
+
+        intent::create_or_reuse($instance, 10.00);
+
+        $this->assertArrayNotHasKey(987654, $SESSION->enrol_donation_intents[$instance->id]);
+    }
+
     // Tests for create_or_reuse(), session-scoped reuse.
 
     /**

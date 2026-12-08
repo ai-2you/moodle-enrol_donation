@@ -1,1 +1,5 @@
 * text=auto eol=lf
+.github export-ignore
+.gitattributes export-ignore
+phpunit.xml export-ignore
+tests/phpunit.xml export-ignore

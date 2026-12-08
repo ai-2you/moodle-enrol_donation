@@ -116,6 +116,39 @@ final class plugin_test extends \advanced_testcase {
     }
 
     /**
+     * edit_instance_validation() rejects a minimum that rounds to zero in the instance currency.
+     *
+     * @covers ::edit_instance_validation
+     */
+    public function test_edit_instance_validation_rejects_minimum_rounding_to_zero(): void {
+        $instance = $this->donation_generator()->create_instance();
+        $context = \context_course::instance($instance->courseid);
+        $data = $this->valid_instance_form_data($instance);
+        $data['cost'] = '0.004';
+        $data['currency'] = 'EUR';
+
+        $errors = $this->plugin()->edit_instance_validation($data, [], $instance, $context);
+
+        $this->assertArrayHasKey('cost', $errors);
+    }
+
+    /**
+     * edit_instance_validation() rejects a suggested donation of "0".
+     *
+     * @covers ::edit_instance_validation
+     */
+    public function test_edit_instance_validation_rejects_zero_suggested(): void {
+        $instance = $this->donation_generator()->create_instance();
+        $context = \context_course::instance($instance->courseid);
+        $data = $this->valid_instance_form_data($instance);
+        $data['customchar1'] = '0';
+
+        $errors = $this->plugin()->edit_instance_validation($data, [], $instance, $context);
+
+        $this->assertArrayHasKey('customchar1', $errors);
+    }
+
+    /**
      * edit_instance_validation() rejects a negative minimum donation.
      *
      * @covers ::edit_instance_validation
@@ -406,6 +439,166 @@ final class plugin_test extends \advanced_testcase {
         $this->assertNotEquals($managerrole->id, $restored->roleid);
     }
 
+    // Tests for restore_instance(): capability, payment account and amount trust (code review M1, L7).
+
+    /**
+     * Backs up a course (as admin) and restores it into a fresh existing course as the given user.
+     *
+     * @param int $sourcecourseid course holding the donation instance to back up.
+     * @param \stdClass|null $restorer user doing the restore; null means admin.
+     * @param string|null $rolename course role given to the restorer in the target course (null for admin).
+     * @return \stdClass the restored 'enrol' row of the target course, or false when none was created.
+     */
+    protected function backup_and_restore_donation_course(
+        int $sourcecourseid,
+        ?\stdClass $restorer = null,
+        ?string $rolename = null
+    ) {
+        global $CFG, $DB, $USER;
+
+        require_once($CFG->dirroot . '/backup/util/includes/backup_includes.php');
+        require_once($CFG->dirroot . '/backup/util/includes/restore_includes.php');
+
+        // Same prerequisite as the roleid clamp test: process_enrol() skips disabled enrol plugins.
+        set_config('enrol_plugins_enabled', 'manual,donation');
+
+        $this->setAdminUser();
+        $bc = new \backup_controller(
+            \backup::TYPE_1COURSE,
+            $sourcecourseid,
+            \backup::FORMAT_MOODLE,
+            \backup::INTERACTIVE_NO,
+            \backup::MODE_GENERAL,
+            $USER->id
+        );
+        $bc->execute_plan();
+        $backupid = $bc->get_backupid();
+        $bc->destroy();
+
+        $sourcecontext = \context_course::instance($sourcecourseid);
+        $files = get_file_storage()->get_area_files($sourcecontext->id, 'backup', 'course', false, 'id ASC');
+        $backupfile = reset($files);
+        $path = $CFG->tempdir . DIRECTORY_SEPARATOR . 'backup' . DIRECTORY_SEPARATOR . $backupid;
+        get_file_packer('application/vnd.moodle.backup')->extract_to_pathname($backupfile, $path);
+
+        $target = $this->getDataGenerator()->create_course();
+        if ($restorer === null) {
+            $restorer = get_admin();
+        } else {
+            $roleid = $DB->get_field('role', 'id', ['shortname' => $rolename], MUST_EXIST);
+            $this->getDataGenerator()->enrol_user($restorer->id, $target->id, $rolename);
+            // Needed so the restore does not skip the enrolments step (see the roleid clamp test).
+            assign_capability(
+                'moodle/restore:userinfo',
+                CAP_ALLOW,
+                $roleid,
+                \context_course::instance($target->id)->id
+            );
+            accesslib_clear_all_caches_for_unit_testing();
+        }
+        $this->setUser($restorer);
+
+        $rc = new \restore_controller(
+            $backupid,
+            $target->id,
+            \backup::INTERACTIVE_NO,
+            \backup::MODE_GENERAL,
+            $restorer->id,
+            \backup::TARGET_EXISTING_ADDING
+        );
+        $rc->execute_precheck();
+        $rc->execute_plan();
+        $rc->destroy();
+
+        return $DB->get_record('enrol', ['courseid' => $target->id, 'enrol' => 'donation']);
+    }
+
+    /**
+     * Restoring as a user without enrol/donation:config creates the instance disabled and without account.
+     *
+     * @covers ::restore_instance
+     */
+    public function test_restore_instance_without_config_capability_is_disabled_without_account(): void {
+        $this->setAdminUser();
+        $instance = $this->donation_generator()->create_instance([
+            'customint1' => $this->payment_account_id(),
+            'status' => ENROL_INSTANCE_ENABLED,
+        ]);
+        $teacher = $this->getDataGenerator()->create_user();
+
+        $restored = $this->backup_and_restore_donation_course($instance->courseid, $teacher, 'editingteacher');
+
+        $this->assertNotFalse($restored);
+        $this->assertEquals(ENROL_INSTANCE_DISABLED, $restored->status);
+        $this->assertEquals(0, $restored->customint1);
+    }
+
+    /**
+     * Restoring an instance whose payment account is not available in the course creates it disabled.
+     *
+     * @covers ::restore_instance
+     */
+    public function test_restore_instance_with_unavailable_payment_account_is_disabled(): void {
+        $this->setAdminUser();
+        $instance = $this->donation_generator()->create_instance([
+            'customint1' => $this->payment_account_id(),
+            'status' => ENROL_INSTANCE_ENABLED,
+        ]);
+
+        // The account is archived after the backup source was set up: not available any more.
+        $account = new \core_payment\account($this->payment_account_id());
+        $account->set('archived', 1);
+        $account->save();
+
+        $restored = $this->backup_and_restore_donation_course($instance->courseid);
+
+        $this->assertNotFalse($restored);
+        $this->assertEquals(ENROL_INSTANCE_DISABLED, $restored->status);
+        $this->assertEquals(0, $restored->customint1);
+    }
+
+    /**
+     * A legitimate restore (config capability, valid account, valid amounts) keeps status and account.
+     *
+     * @covers ::restore_instance
+     */
+    public function test_restore_instance_with_config_capability_and_valid_account_keeps_status_and_account(): void {
+        $this->setAdminUser();
+        $instance = $this->donation_generator()->create_instance([
+            'customint1' => $this->payment_account_id(),
+            'status' => ENROL_INSTANCE_ENABLED,
+            'cost' => '5.00',
+            'customchar2' => '500.00',
+        ]);
+
+        $restored = $this->backup_and_restore_donation_course($instance->courseid);
+
+        $this->assertNotFalse($restored);
+        $this->assertEquals(ENROL_INSTANCE_ENABLED, $restored->status);
+        $this->assertEquals($this->payment_account_id(), $restored->customint1);
+    }
+
+    /**
+     * Restoring an instance with an incoherent amount range (maximum below minimum) creates it disabled.
+     *
+     * @covers ::restore_instance
+     */
+    public function test_restore_instance_with_invalid_amount_range_is_disabled(): void {
+        $this->setAdminUser();
+        $instance = $this->donation_generator()->create_instance([
+            'customint1' => $this->payment_account_id(),
+            'status' => ENROL_INSTANCE_ENABLED,
+            'cost' => '50.00',
+            'customchar2' => '10.00',
+        ]);
+
+        $restored = $this->backup_and_restore_donation_course($instance->courseid);
+
+        $this->assertNotFalse($restored);
+        $this->assertEquals(ENROL_INSTANCE_DISABLED, $restored->status);
+        $this->assertEquals(0, $restored->customint1);
+    }
+
     // Tests for delete_instance().
 
     /**
@@ -539,6 +732,44 @@ final class plugin_test extends \advanced_testcase {
 
         $this->assertStringContainsString('data-itemid', $html);
         $this->assertStringNotContainsString('donationintent', $html);
+    }
+
+    /**
+     * enrol_page_hook() shows an error notification and the form again when the session attempt limit is hit.
+     *
+     * @covers ::enrol_page_hook
+     */
+    public function test_enrol_page_hook_notifies_when_too_many_attempts(): void {
+        global $SESSION;
+
+        $instance = $this->donation_generator()->create_instance([
+            'customint1' => $this->payment_account_id(),
+            'cost' => '5.00',
+            'customchar2' => '500.00',
+        ]);
+        $user = $this->getDataGenerator()->create_user();
+        $this->setUser($user);
+
+        $recent = [];
+        for ($i = 1; $i <= \enrol_donation\local\intent::SESSION_SOFT_LIMIT; $i++) {
+            $recent[900000 + $i] = time();
+        }
+        $SESSION->enrol_donation_intents[$instance->id] = $recent;
+
+        $formclass = '\\enrol_donation\\form\\donation_amount_form';
+        $identifier = $instance->id . '_' . str_replace('\\', '_', ltrim($formclass, '\\'));
+        $formclass::mock_submit([
+            'amount' => '10.00',
+            'instance' => $instance->id,
+            'id' => $instance->id,
+        ], [], 'post', $identifier);
+
+        $html = $this->plugin()->enrol_page_hook($instance);
+
+        $this->assertStringNotContainsString('data-itemid', $html);
+        $notifications = \core\notification::fetch();
+        $this->assertCount(1, $notifications);
+        $this->assertEquals(\core\notification::ERROR, $notifications[0]->get_message_type());
     }
 
     /**

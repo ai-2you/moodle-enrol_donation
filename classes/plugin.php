@@ -181,13 +181,19 @@ class enrol_donation_plugin extends enrol_plugin {
      * @return array
      */
     protected function normalise_amount_fields(array $fields): array {
+        $currency = $fields['currency'] ?? $this->get_config('currency');
+        $decimals = 2;
+        if (!empty($currency) && array_key_exists($currency, $this->get_possible_currencies())) {
+            $decimals = \enrol_donation\local\intent::get_currency_decimals($currency);
+        }
+
         foreach (['cost', 'customchar1', 'customchar2'] as $field) {
             if (!array_key_exists($field, $fields) || $fields[$field] === '' || $fields[$field] === null) {
                 continue;
             }
             $parsed = \enrol_donation\local\intent::parse_amount((string) $fields[$field]);
             if ($parsed !== null) {
-                $fields[$field] = number_format($parsed, 2, '.', '');
+                $fields[$field] = number_format($parsed, $decimals, '.', '');
             }
         }
         return $fields;
@@ -203,7 +209,7 @@ class enrol_donation_plugin extends enrol_plugin {
         global $USER, $OUTPUT, $DB;
 
         if (!isloggedin() || isguestuser()) {
-            return $this->show_login_info();
+            return $this->show_login_info($instance);
         }
 
         if ($DB->record_exists('user_enrolments', ['userid' => $USER->id, 'enrolid' => $instance->id])) {
@@ -237,8 +243,8 @@ class enrol_donation_plugin extends enrol_plugin {
                     $donationintent = \enrol_donation\local\intent::create_or_reuse($instance, $amount);
                     return $this->render_payment_summary($instance, $course, $context, $donationintent);
                 } catch (moodle_exception $e) {
-                    // Per-session soft limit reached: fall through and show the form again below.
-                    unset($e);
+                    // Per-session soft limit reached: tell the student and show the form again below.
+                    \core\notification::error($e->getMessage());
                 }
             }
         }
@@ -249,10 +255,15 @@ class enrol_donation_plugin extends enrol_plugin {
     /**
      * Renders the guest/logged-out message instead of the donation form.
      *
+     * Remembers the enrolment page so the student returns to it after logging in.
+     *
+     * @param stdClass $instance
      * @return string
      */
-    protected function show_login_info(): string {
-        global $OUTPUT;
+    protected function show_login_info(stdClass $instance): string {
+        global $OUTPUT, $SESSION;
+
+        $SESSION->wantsurl = (new moodle_url('/enrol/index.php', ['id' => $instance->courseid]))->out(false);
 
         $loginurl = new moodle_url('/login/index.php');
 
@@ -357,14 +368,29 @@ class enrol_donation_plugin extends enrol_plugin {
             $context = context_course::instance($data->courseid);
             $assignable = get_assignable_roles($context);
 
+            // A restored instance is only trusted as-is when the restoring user could have created it
+            // by hand: holds the config capability, uses a payment account available in this course
+            // and carries a coherent amount range. Otherwise it is created disabled, without account.
+            $trusted = has_capability('enrol/donation:config', $context)
+                && array_key_exists((int) ($data->customint1 ?? 0),\core_payment\helper::get_payment_accounts_menu($context))
+                && \enrol_donation\local\intent::get_minimum($data) > 0
+                && \enrol_donation\local\intent::get_maximum($data) >= \enrol_donation\local\intent::get_minimum($data)
+                && \enrol_donation\local\intent::get_maximum($data) <= \enrol_donation\local\intent::HARD_MAX;
+            if (!$trusted) {
+                $data->status = ENROL_INSTANCE_DISABLED;
+                $data->customint1 = 0;
+            }
+
             if (!array_key_exists($data->roleid, $assignable)) {
                 $fallback = (int) $this->get_config('roleid');
                 if (!$fallback || !array_key_exists($fallback, $assignable)) {
                     $fallback = (int) $DB->get_field('role', 'id', ['archetype' => 'student']);
                 }
                 if (!$fallback || !array_key_exists($fallback, $assignable)) {
-                    mtrace('enrol_donation: cannot restore instance, no assignable role for the restoring user');
-                    return;
+                    // No role the restoring user may assign: keep the instance (so restored enrolments
+                    // still map to it) but disabled, with the best-known default role.
+                    $data->status = ENROL_INSTANCE_DISABLED;
+                    $fallback = (int) $this->get_config('roleid') ?: $fallback;
                 }
                 $data->roleid = $fallback;
             }
@@ -548,8 +574,14 @@ class enrol_donation_plugin extends enrol_plugin {
             $errors['enrolenddate'] = get_string('enrolenddaterror', 'enrol_donation');
         }
 
+        $currency = $data['currency'] ?? '';
+        $currencyvalid = array_key_exists($currency, $this->get_possible_currencies());
+
         $minimum = \enrol_donation\local\intent::parse_amount((string) $data['cost']);
         if ($minimum === null || $minimum <= 0) {
+            $errors['cost'] = get_string('costerror', 'enrol_donation');
+        } else if ($currencyvalid && \core_payment\helper::get_rounded_cost($minimum, $currency) <= 0) {
+            // Rounds to zero in this currency (e.g. 0.004 EUR), so it would not be a real minimum.
             $errors['cost'] = get_string('costerror', 'enrol_donation');
         }
 
@@ -567,10 +599,11 @@ class enrol_donation_plugin extends enrol_plugin {
             }
         }
 
-        if (!empty($data['customchar1'])) {
+        if (($data['customchar1'] ?? '') !== '') {
             $suggested = \enrol_donation\local\intent::parse_amount((string) $data['customchar1']);
             if (
                 $suggested === null
+                    || $suggested <= 0
                     || ($minimum !== null && $suggested < $minimum)
                     || ($maximum !== null && $suggested > $maximum)
             ) {
