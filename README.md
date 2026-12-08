@@ -36,7 +36,7 @@ Add a "Donation" enrolment method to a course. Amount fields, all in the course 
 |---|---|---|
 | Minimum donation (`cost`) | Yes | Must be greater than 0. |
 | Suggested donation (`customchar1`) | No | Pre-filled in the form. If set, must be between minimum and maximum. |
-| Maximum donation (`customchar2`) | Yes | Defaults to 100 times the minimum. Must be at least the minimum. |
+| Maximum donation (`customchar2`) | Yes | No default value: it must be filled in. Must be at least the minimum. |
 | Support contact (`customchar3`) | No | Shown on the "payment received, enrolment in progress" message. Falls back to `$CFG->supportemail` when empty. |
 
 The maximum is mandatory because an open amount field without a ceiling is a common target for
@@ -99,8 +99,9 @@ tooling: enable Stripe Radar and PayPal's risk filters.
    already paid (replay protection). Detectable by reconciliation.
 4. Stripe creates one Product and Price per intent. Reuse only happens within the same browser
    session, so these objects accumulate. Archive them manually.
-5. An intent can be paid for 24 hours. Unpaid intents are deleted after `intentretention` (default
-   and minimum: 30 days). Intents with a payment are never deleted automatically.
+5. An intent is reused for 24 hours per session, but it can be paid until the cleanup task deletes
+   it, which happens once it is older than `intentretention` (default and minimum: 30 days).
+   Intents with a payment are never deleted automatically.
 6. Refunds and chargebacks are not modelled by `core_payment`. Handle them in the gateway
    dashboard and unenrol the student by hand.
 7. Surcharges: the amount charged is the donation plus the gateway surcharge.
