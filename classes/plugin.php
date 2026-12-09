@@ -372,7 +372,7 @@ class enrol_donation_plugin extends enrol_plugin {
             // by hand: holds the config capability, uses a payment account available in this course
             // and carries a coherent amount range. Otherwise it is created disabled, without account.
             $trusted = has_capability('enrol/donation:config', $context)
-                && array_key_exists((int) ($data->customint1 ?? 0),\core_payment\helper::get_payment_accounts_menu($context))
+                && array_key_exists((int) ($data->customint1 ?? 0), \core_payment\helper::get_payment_accounts_menu($context))
                 && \enrol_donation\local\intent::get_minimum($data) > 0
                 && \enrol_donation\local\intent::get_maximum($data) >= \enrol_donation\local\intent::get_minimum($data)
                 && \enrol_donation\local\intent::get_maximum($data) <= \enrol_donation\local\intent::HARD_MAX;
