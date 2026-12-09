@@ -168,9 +168,6 @@ container, so changes apply without rebuilding the image:
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
 ```
 
-The Stripe gateway is mounted from `PAYGW_STRIPE_DIR`, which defaults to a relative path in
-`docker-compose.dev.yml`. Set it if your checkout is elsewhere.
-
 After changing `db/install.xml` on a fresh (never-deployed) install, reinstall the plugin rather
 than writing an upgrade step. `db/install.xml` is frozen once a version has been deployed to a
 persistent environment (staging or production). From then on, schema changes go through
